@@ -295,6 +295,10 @@ let turnCool = 0;
 function xrUpdate(dt) {
   turnCool -= dt;
   for (const s of app.xr.input.inputSources) {
+    // B (right) or Y (left) leaves VR: xr-standard mapping puts them at buttons[5]
+    const btn = s.gamepad?.buttons?.[5]?.pressed;
+    if (btn && !s._exitHeld) { s._exitHeld = true; app.xr.end(); return; }
+    if (!btn) s._exitHeld = false;
     const ax = s.gamepad?.axes; if (!ax) continue;
     const x = ax[2] ?? ax[0], y = ax[3] ?? ax[1];
     if (s.handedness === 'left' && Math.hypot(x,y) > 0.15) {
