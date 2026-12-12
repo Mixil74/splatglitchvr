@@ -185,7 +185,7 @@ function pickPoint() {
 }
 function addCube(c, manual=false) {
   if (cubes.length >= Math.min(P.maxCubes, MAXC)) cubes.shift();
-  const mode = P.mode === 'random' ? Math.floor(Math.random()*3) : { blocky:0, curl:1, both:2 }[P.mode];
+  const mode = P.mode === 'random' ? Math.floor(Math.random()*2) : { blocky:0, curl:1 }[P.mode];
   // block path: shift along one axis, change direction twice, then back home
   const wp = [new pc.Vec3()]; let last = -1;
   for (let k=0;k<3;k++) { let a; do a = Math.floor(Math.random()*3); while (a === last); last = a;
@@ -350,7 +350,7 @@ function xrUpdate(dt) {
 // ---------- UI ----------
 const ui = document.getElementById('ui');
 const spec = [
-  ['h','Cubes'], ['mode',['random','blocky','curl','both']], ['interval',0,6,0.1,'spawn every (s, 0=off)'], ['life',1,15,0.5], ['maxCubes',1,MAXC,1], ['size',0.03,0.4,0.01], ['soft',0,1,0.01,'edge softness'], ['wire'],
+  ['h','Cubes'], ['mode',['random','blocky','curl']], ['interval',0,6,0.1,'spawn every (s, 0=off)'], ['life',1,15,0.5], ['maxCubes',1,MAXC,1], ['size',0.03,0.4,0.01], ['soft',0,1,0.01,'edge softness'], ['wire'],
   ['h','Gaze'], ['gaze'], ['gazeTime',0.5,6,0.1,'look time (s)'], ['gazeAngle',1,20,0.5,'look tolerance (deg)'], ['gazeMax',1,30,0.5,'max distance'],
   ['h','Blocky'], ['shift',0.05,3,0.05,'shift'], ['snap',0.01,1,0.01,'snap time (s)'], ['blockSoft',0,0.5,0.01,'edge softness'],
   ['h','Curl'], ['curlAmt',0,3,0.01,'amount'], ['curlFreq',0.2,6,0.1,'frequency'], ['curlSpeed',0,2,0.01,'speed'],
