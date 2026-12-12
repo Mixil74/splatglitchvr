@@ -20,8 +20,8 @@ import * as pc from 'playcanvas';
 import { CameraControls } from 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.4/scripts/esm/camera-controls.mjs';
 
 const QS = new URLSearchParams(location.search);
-const SRC = QS.get('src') || './scene/lod-meta.json';              // bounds
-const SPLAT = QS.get('splat') || './scene/lod-meta.json';         // streamed LOD: 100% close by, 30% / 10% further away
+const SRC = QS.get('src') || './lod/lod-meta.json';              // bounds
+const SPLAT = QS.get('splat') || './lod/lod-meta.json';         // streamed LOD: 100% close by, 30% / 10% further away
 const MAXC = 8;
 const P = { // sizes are relative to each cube's half-size, so scene units don't matter
   mode:'random', shift:0.5, snap:0.12, blockSoft:0.02, gaze:true, gazeTime:2, gazeAngle:6, gazeMax:8,
