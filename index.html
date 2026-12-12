@@ -71,8 +71,10 @@ asset.ready(a => {
 });
 asset.on('error', e => status('load error: ' + e));
 
-const DETAIL = { '10%':2, '30%':1, '100%':0 };
-function applyDetail() { const g = splat.gsplat; if (!g) return; const l = Math.min(DETAIL[P.detail], (meta.lodLevels||1)-1); g.lodRangeMin = l; g.lodRangeMax = l; }
+const DETAIL = { '10%':'./scene10.compressed.ply', '30%':'./scene30.compressed.ply', '100%':'./scene/lod-meta.json' };
+P.detail = Object.keys(DETAIL).find(k => DETAIL[k] === SPLAT) || P.detail;
+function applyDetail() {}
+function switchDetail() { const q = new URLSearchParams(location.search); q.set('splat', DETAIL[P.detail]); location.search = q.toString(); }
 
 // ---------- camera ----------
 const S2W = () => splat.getWorldTransform();
@@ -329,7 +331,7 @@ for (const s of spec) {
   const [k, a, b, step, name=k] = s, lab = document.createElement('label');
   if (Array.isArray(a)) {
     lab.innerHTML = `<span>${k}</span><select>${a.map(o=>`<option${o===P[k]?' selected':''}>${o}</option>`).join('')}</select>`;
-    lab.querySelector('select').onchange = e => { P[k] = e.target.value; if (k==='detail') applyDetail(); };
+    lab.querySelector('select').onchange = e => { P[k] = e.target.value; if (k==='detail') switchDetail(); };
   } else if (typeof P[k] === 'boolean') {
     lab.innerHTML = `<span>${k}</span><input type="checkbox"${P[k]?' checked':''}>`;
     lab.querySelector('input').onchange = e => { P[k] = e.target.checked; if (k==='flip') { applyRoot(); resetView(); } };
