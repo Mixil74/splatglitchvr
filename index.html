@@ -1,0 +1,310 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Splat glitch viewer</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;font:11px/1.4 ui-monospace,Menlo,monospace;color:#ddd}
+canvas{width:100%;height:100%;display:block}
+#ui{position:fixed;top:8px;right:8px;width:250px;background:rgba(0,0,0,.72);border:1px solid #333;padding:8px;max-height:95vh;overflow:auto}
+#ui label{display:flex;justify-content:space-between;gap:6px;margin:3px 0}
+#ui input[type=range]{width:120px}
+#ui h4{margin:8px 0 2px;color:#7fd;font-weight:normal}
+#vr{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);padding:10px 22px;background:#fff;color:#000;border:0;font:inherit;display:none;cursor:pointer}
+#status{position:fixed;left:8px;bottom:8px;color:#888;white-space:pre}
+</style>
+<script type="importmap">{"imports":{"playcanvas":"https://cdn.jsdelivr.net/npm/playcanvas@2.24.4/build/playcanvas.mjs"}}</script>
+</head><body>
+<canvas id="c"></canvas><div id="ui"></div><button id="vr">Enter VR</button><div id="status"></div>
+<script type="module">
+import * as pc from 'playcanvas';
+import { CameraControls } from 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.4/scripts/esm/camera-controls.mjs';
+
+const SRC = new URLSearchParams(location.search).get('src') || './scene/lod-meta.json';
+const MAXC = 8;
+const P = { // sizes are relative to each cube's half-size, so scene units don't matter
+  mode:'random', strength:0.35, cell:0.18, density:0.6, stepRate:10, slices:false,
+  curlAmt:0.6, curlFreq:1.5, curlSpeed:0.25, stretch:1.5, soft:0.15,
+  interval:1.6, life:5, maxCubes:6, size:0.12, wire:true,
+  flip:true, worldScale:1, eyeHeight:1.6, vrSpeed:2, dropDist:4
+};
+const status = t => document.getElementById('status').textContent = t;
+
+// ---------- app ----------
+const canvas = document.getElementById('c');
+const app = new pc.Application(canvas, { graphicsDeviceOptions:{ deviceTypes:['webgl2'], antialias:false } });
+app.setCanvasFillMode(pc.FILLMODE_FILL_WINDOW); app.setCanvasResolution(pc.RESOLUTION_AUTO);
+window.addEventListener('resize', () => app.resizeCanvas());
+app.start();
+
+const root = new pc.Entity('root'); app.root.addChild(root);       // flip + world scale
+const splat = new pc.Entity('splat'); root.addChild(splat);
+const rig = new pc.Entity('rig'); app.root.addChild(rig);
+const cam = new pc.Entity('cam');
+cam.addComponent('camera', { clearColor:new pc.Color(0,0,0), nearClip:0.05, farClip:5000 });
+rig.addChild(cam);
+cam.addComponent('script');
+const applyRoot = () => { root.setLocalEulerAngles(0, 0, P.flip ? 180 : 0); root.setLocalScale(P.worldScale, P.worldScale, P.worldScale); };
+applyRoot();
+
+// ---------- scene bounds from lod-meta (density-weighted, ignores floaters) ----------
+let core = { min:new pc.Vec3(-10,-10,-10), max:new pc.Vec3(10,10,10) }, leaves = [];
+const meta = await (await fetch(SRC)).json();
+(function walk(n){ if (n.children) n.children.forEach(walk); else if (n.lods) leaves.push({ b:n.bound, c:n.lods['0']?.count || 0 }); })(meta.tree);
+leaves.forEach(l => { let v = 1; for (let a=0;a<3;a++) v *= Math.max(l.b.max[a]-l.b.min[a], 0.5); l.w = l.c / Math.cbrt(v); });
+const wpct = (vals, p) => { const s = vals.map((v,i)=>[v,leaves[i].w]).sort((a,b)=>a[0]-b[0]); const tot = s.reduce((t,x)=>t+x[1],0); let acc=0; for (const [v,w] of s) { acc+=w; if (acc>=p*tot) return v; } return s[s.length-1][0]; };
+for (let a=0;a<3;a++) { const k='xyz'[a]; core.min[k] = wpct(leaves.map(l=>l.b.min[a]),0.2); core.max[k] = wpct(leaves.map(l=>l.b.max[a]),0.8); }
+const coreC = new pc.Vec3().add2(core.min, core.max).mulScalar(0.5);
+const coreDiag = core.min.distance(core.max);
+const totW = leaves.reduce((t,l)=>t+l.w,0);
+
+// ---------- load splat ----------
+const asset = new pc.Asset('scene', 'gsplat', { url: SRC });
+app.assets.add(asset); app.assets.load(asset);
+asset.ready(a => {
+  splat.enabled = false;
+  splat.addComponent('gsplat', { unified:true, asset:a });
+  splat.enabled = true;
+  applyShader();
+});
+asset.on('error', e => status('load error: ' + e));
+
+// ---------- camera ----------
+const S2W = () => splat.getWorldTransform();
+const W2S = new pc.Mat4();
+const toWorld = (v, out=new pc.Vec3()) => S2W().transformPoint(v, out);
+const cc = cam.script.create(CameraControls, { properties:{ moveSpeed:coreDiag*0.08, moveFastSpeed:coreDiag*0.25, moveSlowSpeed:coreDiag*0.02 } });
+function resetView() {
+  // street end, roughly eye level (scene up is -Y when flipped), looking at the middle
+  const eye = new pc.Vec3(core.min.x, P.flip ? core.max.y - (core.max.y-core.min.y)*0.25 : core.min.y + (core.max.y-core.min.y)*0.25, coreC.z);
+  cc.reset(toWorld(coreC), toWorld(eye));
+}
+setTimeout(resetView, 0);
+
+// ---------- shader ----------
+const VS = /* glsl */`
+#define MAXC ${MAXC}
+uniform mat4 uW2S; uniform mat4 uS2W;
+uniform vec4 uCubeA[MAXC]; // xyz centre (scene), w half-size
+uniform vec4 uCubeB[MAXC]; // x envelope, y mode 0 blocky 1 curl 2 both, z seed
+uniform float uCount; uniform float uTime;
+uniform vec4 uP1; // strength, cell, stepRate, soft
+uniform vec4 uP2; // curlAmt, curlFreq, curlSpeed, stretch
+uniform vec4 uP3; // density, slices
+
+vec3 gx_m289(vec3 x){return x-floor(x*(1./289.))*289.;}
+vec4 gx_m289(vec4 x){return x-floor(x*(1./289.))*289.;}
+vec4 gx_perm(vec4 x){return gx_m289(((x*34.)+10.)*x);}
+float gx_snoise(vec3 v, out vec3 grad){
+  const vec2 C=vec2(1./6.,1./3.); const vec4 D=vec4(0.,.5,1.,2.);
+  vec3 i=floor(v+dot(v,C.yyy)); vec3 x0=v-i+dot(i,C.xxx);
+  vec3 g=step(x0.yzx,x0.xyz); vec3 l=1.-g; vec3 i1=min(g.xyz,l.zxy); vec3 i2=max(g.xyz,l.zxy);
+  vec3 x1=x0-i1+C.xxx; vec3 x2=x0-i2+C.yyy; vec3 x3=x0-D.yyy;
+  i=gx_m289(i);
+  vec4 p=gx_perm(gx_perm(gx_perm(i.z+vec4(0.,i1.z,i2.z,1.))+i.y+vec4(0.,i1.y,i2.y,1.))+i.x+vec4(0.,i1.x,i2.x,1.));
+  vec3 ns=0.142857142857*D.wyz-D.xzx;
+  vec4 j=p-49.*floor(p*ns.z*ns.z); vec4 x_=floor(j*ns.z); vec4 y_=floor(j-7.*x_);
+  vec4 x=x_*ns.x+ns.yyyy; vec4 y=y_*ns.x+ns.yyyy; vec4 h=1.-abs(x)-abs(y);
+  vec4 b0=vec4(x.xy,y.xy); vec4 b1=vec4(x.zw,y.zw);
+  vec4 s0=floor(b0)*2.+1.; vec4 s1=floor(b1)*2.+1.; vec4 sh=-step(h,vec4(0.));
+  vec4 a0=b0.xzyw+s0.xzyw*sh.xxyy; vec4 a1=b1.xzyw+s1.xzyw*sh.zzww;
+  vec3 p0=vec3(a0.xy,h.x); vec3 p1=vec3(a0.zw,h.y); vec3 p2=vec3(a1.xy,h.z); vec3 p3=vec3(a1.zw,h.w);
+  vec4 nr=1.79284291400159-0.85373472095314*vec4(dot(p0,p0),dot(p1,p1),dot(p2,p2),dot(p3,p3));
+  p0*=nr.x;p1*=nr.y;p2*=nr.z;p3*=nr.w;
+  vec4 m=max(.5-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.); vec4 m2=m*m; vec4 m4=m2*m2;
+  vec4 pd=vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)); vec4 t=m2*m*pd;
+  grad=105.*(-8.*(t.x*x0+t.y*x1+t.z*x2+t.w*x3)+m4.x*p0+m4.y*p1+m4.z*p2+m4.w*p3);
+  return 105.*dot(m4,pd);
+}
+vec3 gx_curl(vec3 p){ vec3 g1,g2,g3;
+  gx_snoise(p,g1); gx_snoise(p+vec3(31.416,-47.853,12.793),g2); gx_snoise(p+vec3(-233.145,-113.408,-185.31),g3);
+  return vec3(g3.y-g2.z, g1.z-g3.x, g2.x-g1.y); }
+uvec3 gx_pcg(uvec3 v){ v=v*1664525u+1013904223u; v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y; v^=v>>16u; v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y; return v; }
+
+vec3 gx_blocky(vec3 q, float h, float seed){
+  float cs=max(uP1.y*h,1e-4); vec3 cell=floor(q/cs);
+  if (uP3.y>.5) cell=vec3(0.,cell.y,0.);
+  float ts=floor(uTime*uP1.z);
+  vec3 r=vec3(gx_pcg(uvec3(ivec3(cell)+ivec3(int(ts),int(seed*997.),int(seed*31.)))))/4294967295.;
+  if (r.z>uP3.x) return vec3(0.);
+  vec3 d=vec3(0.); float amt=(r.y*2.-1.)*uP1.x*h;
+  if (uP3.y>.5) { if (r.x<.5) d.x=amt; else d.z=amt; }
+  else if (r.x<.333) d.x=amt; else if (r.x<.666) d.y=amt; else d.z=amt;
+  return d;
+}
+vec3 gx_curlDisp(vec3 q, float h, float seed){
+  vec3 x=q; float f=uP2.y/h; vec3 o=vec3(seed*17.3, uTime*uP2.z, seed*5.1);
+  for (int k=0;k<3;k++) x+=gx_curl(x*f+o)*(uP2.x*h/3.)*0.15;
+  return x-q;
+}
+void modifySplatCenter(inout vec3 center){
+  if (uCount<.5) return;
+  vec3 p=(uW2S*vec4(center,1.)).xyz; vec3 d=vec3(0.);
+  for (int i=0;i<MAXC;i++){
+    if (float(i)>=uCount) break;
+    vec4 A=uCubeA[i]; vec4 B=uCubeB[i];
+    vec3 q=p-A.xyz; vec3 a=abs(q)/A.w; float mm=max(a.x,max(a.y,a.z));
+    float mask=(1.-smoothstep(1.-uP1.w,1.,mm))*B.x;
+    if (mask<.001) continue;
+    if (B.y<.5||B.y>1.5) d+=gx_blocky(q,A.w,B.z)*mask;
+    if (B.y>.5) d+=gx_curlDisp(q,A.w,B.z)*mask;
+  }
+  if (dot(d,d)>0.) center=(uS2W*vec4(p+d,1.)).xyz;
+}
+void modifySplatRotationScale(vec3 originalCenter, vec3 modifiedCenter, inout vec4 rotation, inout vec3 scale){
+  vec3 d=modifiedCenter-originalCenter; float L=length(d);
+  if (L<1e-6||uP2.w<=0.) return;
+  vec3 dir=d/L; vec3 qv=-rotation.xyz; vec3 t=2.*cross(qv,dir); vec3 ld=dir+rotation.w*t+cross(qv,t);
+  scale+=abs(ld)*L*uP2.w*0.25;
+}
+void modifySplatColor(vec3 center, inout vec4 color){}
+`;
+let mat = null;
+function applyShader() {
+  mat = app.scene.gsplat?.material;
+  if (!mat) { setTimeout(applyShader, 100); return; }
+  mat.getShaderChunks('glsl').set('gsplatModifyVS', VS);
+  mat.update();
+}
+
+// ---------- cubes ----------
+const cubes = []; let now = 0, nextSpawn = 0.5;
+const rnd = (a,b) => a + Math.random()*(b-a);
+function pickPoint() {
+  let r = Math.random()*totW, l = leaves[0];
+  for (const x of leaves) { r -= x.w; if (r <= 0) { l = x; break; } }
+  const v = new pc.Vec3();
+  for (let a=0;a<3;a++) { const k='xyz'[a];
+    let lo = Math.max(l.b.min[a], core.min[k]), hi = Math.min(l.b.max[a], core.max[k]);
+    if (lo > hi) { lo = core.min[k]; hi = core.max[k]; }
+    v[k] = rnd(lo, hi); }
+  return v;
+}
+function addCube(c, manual=false) {
+  if (cubes.length >= Math.min(P.maxCubes, MAXC)) cubes.shift();
+  const mode = P.mode === 'random' ? Math.floor(Math.random()*3) : { blocky:0, curl:1, both:2 }[P.mode];
+  cubes.push({ c, h: coreDiag*P.size*rnd(0.6,1.4)*0.5, mode, seed:Math.random(), t0:now, life:P.life*rnd(0.7,1.3), manual });
+}
+const env = c => { const a = Math.min((now-c.t0)/0.6, 1), b = Math.min((c.t0+c.life-now)/0.8, 1); const e = Math.max(0, Math.min(a,b)); return e*e*(3-2*e); };
+function dropAlongRay(origin, dir, dist) { addCube(W2S.transformPoint(new pc.Vec3().copy(dir).mulScalar(dist).add(origin)), true); }
+
+canvas.addEventListener('pointerdown', e => {
+  if (!e.shiftKey) return;
+  const near = cam.camera.screenToWorld(e.clientX, e.clientY, cam.camera.nearClip);
+  const far = cam.camera.screenToWorld(e.clientX, e.clientY, 1);
+  const dir = far.sub(near).normalize();
+  dropAlongRay(cam.getPosition(), dir, cam.getPosition().distance(toWorld(coreC))*0.5);
+});
+window.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.code === 'Space') addCube(pickPoint());
+  if (e.code === 'KeyH') ui.style.display = ui.style.display === 'none' ? '' : 'none';
+  if (e.code === 'KeyR') resetView();
+});
+
+// ---------- per frame ----------
+const A = new Float32Array(MAXC*4), B = new Float32Array(MAXC*4);
+const corners = [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
+const edges = [0,1,1,2,2,3,3,0,4,5,5,6,6,7,7,4,0,4,1,5,2,6,3,7];
+const tv = new pc.Vec3(), cw = corners.map(()=>new pc.Vec3());
+app.on('update', dt => {
+  now += dt;
+  if (P.interval > 0 && now >= nextSpawn) { addCube(pickPoint()); nextSpawn = now + P.interval*rnd(0.5,1.5); }
+  for (let i = cubes.length-1; i >= 0; i--) if (now > cubes[i].t0 + cubes[i].life) cubes.splice(i,1);
+
+  W2S.copy(S2W()).invert();
+  A.fill(0); B.fill(0);
+  const pos = [], cols = [];
+  cubes.forEach((c,i) => {
+    const e = env(c), h = c.h*(0.7+0.3*e);
+    A.set([c.c.x, c.c.y, c.c.z, h], i*4); B.set([e, c.mode, c.seed, 0], i*4);
+    if (P.wire && e > 0.02) {
+      corners.forEach((k,j) => { tv.set(c.c.x+k[0]*h, c.c.y+k[1]*h, c.c.z+k[2]*h); toWorld(tv, cw[j]); });
+      const col = new pc.Color(e, e, e);
+      for (let j=0;j<edges.length;j++) { pos.push(cw[edges[j]].clone()); cols.push(col); }
+    }
+  });
+  if (pos.length) app.drawLines(pos, cols, true);
+
+  if (mat) {
+    mat.setParameter('uW2S', W2S.data); mat.setParameter('uS2W', S2W().data);
+    mat.setParameter('uCubeA[0]', A); mat.setParameter('uCubeB[0]', B);
+    mat.setParameter('uCount', cubes.length); mat.setParameter('uTime', now);
+    mat.setParameter('uP1', [P.strength, P.cell, P.stepRate, P.soft]);
+    mat.setParameter('uP2', [P.curlAmt, P.curlFreq, P.curlSpeed, P.stretch]);
+    mat.setParameter('uP3', [P.density, P.slices?1:0, 0, 0]);
+    mat.update();
+  }
+  if (app.xr.active) xrUpdate(dt);
+  status(`${Math.round(1/Math.max(dt,1e-3))} fps · ${(app.stats.frame.gsplats||0).toLocaleString()} splats · ${cubes.length} cubes\nshift+click drop · space spawn · R reset · H panel`);
+});
+
+// ---------- XR ----------
+const vrBtn = document.getElementById('vr');
+const updVr = () => vrBtn.style.display = app.xr?.isAvailable(pc.XRTYPE_VR) ? 'block' : 'none';
+app.xr.on('available:' + pc.XRTYPE_VR, updVr); updVr();
+vrBtn.onclick = () => app.xr.active ? app.xr.end()
+  : cam.camera.startXr(pc.XRTYPE_VR, pc.XRSPACE_LOCALFLOOR, { callback: err => err && status('XR: ' + err.message) });
+app.xr.on('start', () => {
+  const p = cam.getPosition().clone(), f = cam.forward;
+  cc.enabled = false;
+  rig.setPosition(p.x, p.y - P.eyeHeight, p.z);
+  rig.setEulerAngles(0, Math.atan2(-f.x, -f.z)*pc.math.RAD_TO_DEG, 0);
+  cam.setLocalPosition(0,0,0); cam.setLocalEulerAngles(0,0,0);
+  vrBtn.textContent = 'Exit VR';
+});
+app.xr.on('end', () => {
+  const p = cam.getPosition().clone(), f = cam.forward.clone();
+  rig.setPosition(0,0,0); rig.setEulerAngles(0,0,0);
+  cc.enabled = true; cc.reset(f.mulScalar(5).add(p), p);
+  vrBtn.textContent = 'Enter VR';
+});
+app.xr.input.on('select', s => dropAlongRay(s.getOrigin(), s.getDirection(), P.dropDist));
+app.xr.input.on('squeeze', () => addCube(pickPoint()));
+let turnCool = 0;
+function xrUpdate(dt) {
+  turnCool -= dt;
+  for (const s of app.xr.input.inputSources) {
+    const ax = s.gamepad?.axes; if (!ax) continue;
+    const x = ax[2] ?? ax[0], y = ax[3] ?? ax[1];
+    if (s.handedness === 'left' && Math.hypot(x,y) > 0.15) {
+      const f = cam.forward.clone(); f.y = 0; f.normalize();
+      const r = cam.right.clone(); r.y = 0; r.normalize();
+      rig.translate(f.mulScalar(-y*P.vrSpeed*dt).add(r.mulScalar(x*P.vrSpeed*dt)));
+    }
+    if (s.handedness === 'right') {
+      if (Math.abs(y) > 0.3) rig.translate(0, -y*P.vrSpeed*dt, 0);
+      if (Math.abs(x) > 0.7 && turnCool <= 0) {
+        const head = cam.getPosition().clone();
+        rig.rotate(0, x > 0 ? -30 : 30, 0);
+        rig.translate(head.sub(cam.getPosition()));
+        turnCool = 0.35;
+      }
+    }
+  }
+}
+
+// ---------- UI ----------
+const ui = document.getElementById('ui');
+const spec = [
+  ['h','Cubes'], ['mode',['random','blocky','curl','both']], ['interval',0,6,0.1,'spawn every (s, 0=off)'], ['life',1,15,0.5], ['maxCubes',1,MAXC,1], ['size',0.03,0.4,0.01], ['soft',0,1,0.01,'edge softness'], ['wire'],
+  ['h','Blocky'], ['strength',0,2,0.01], ['cell',0.03,1,0.01,'cell size'], ['density',0,1,0.01,'cells moving'], ['stepRate',1,30,1,'steps / s'], ['slices'],
+  ['h','Curl'], ['curlAmt',0,3,0.01,'amount'], ['curlFreq',0.2,6,0.1,'frequency'], ['curlSpeed',0,2,0.01,'speed'],
+  ['h','Both'], ['stretch',0,6,0.1,'stretch along motion'],
+  ['h','Scene / VR'], ['flip'], ['worldScale',0.05,5,0.05,'world scale'], ['eyeHeight',0.5,3,0.05,'eye height'], ['vrSpeed',0.2,10,0.1,'VR move speed'], ['dropDist',0.5,20,0.5,'VR drop distance']
+];
+for (const s of spec) {
+  if (s[0] === 'h') { ui.insertAdjacentHTML('beforeend', `<h4>${s[1]}</h4>`); continue; }
+  const [k, a, b, step, name=k] = s, lab = document.createElement('label');
+  if (Array.isArray(a)) {
+    lab.innerHTML = `<span>${k}</span><select>${a.map(o=>`<option${o===P[k]?' selected':''}>${o}</option>`).join('')}</select>`;
+    lab.querySelector('select').onchange = e => P[k] = e.target.value;
+  } else if (typeof P[k] === 'boolean') {
+    lab.innerHTML = `<span>${k}</span><input type="checkbox"${P[k]?' checked':''}>`;
+    lab.querySelector('input').onchange = e => { P[k] = e.target.checked; if (k==='flip') { applyRoot(); resetView(); } };
+  } else {
+    lab.innerHTML = `<span>${name}</span><input type="range" min="${a}" max="${b}" step="${step}" value="${P[k]}"><b>${P[k]}</b>`;
+    const inp = lab.querySelector('input'), out = lab.querySelector('b');
+    inp.oninput = () => { P[k] = +inp.value; out.textContent = inp.value; if (k==='worldScale') applyRoot(); };
+  }
+  ui.appendChild(lab);
+}
+</script></body></html>
