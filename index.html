@@ -22,9 +22,9 @@ const SRC = new URLSearchParams(location.search).get('src') || './scene/lod-meta
 const MAXC = 8;
 const P = { // sizes are relative to each cube's half-size, so scene units don't matter
   mode:'random', strength:0.35, cell:0.18, density:0.6, stepRate:10, slices:false,
-  curlAmt:0.6, curlFreq:1.5, curlSpeed:0.25, stretch:1.5, soft:0.15,
+  curlAmt:0.6, curlFreq:1.5, curlSpeed:0.25, stretch:0, soft:0.15,
   interval:1.6, life:5, maxCubes:6, size:0.12, wire:true,
-  flip:true, worldScale:1, eyeHeight:1.6, vrSpeed:2, dropDist:4
+  detail:'10%', flip:true, worldScale:1, eyeHeight:1.6, vrSpeed:2, dropDist:4
 };
 const status = t => document.getElementById('status').textContent = t;
 
@@ -63,9 +63,13 @@ asset.ready(a => {
   splat.enabled = false;
   splat.addComponent('gsplat', { unified:true, asset:a });
   splat.enabled = true;
+  applyDetail();
   applyShader();
 });
 asset.on('error', e => status('load error: ' + e));
+
+const DETAIL = { '10%':2, '30%':1, '100%':0 };
+function applyDetail() { const g = splat.gsplat; if (!g) return; const l = Math.min(DETAIL[P.detail], (meta.lodLevels||1)-1); g.lodRangeMin = l; g.lodRangeMax = l; }
 
 // ---------- camera ----------
 const S2W = () => splat.getWorldTransform();
@@ -73,9 +77,9 @@ const W2S = new pc.Mat4();
 const toWorld = (v, out=new pc.Vec3()) => S2W().transformPoint(v, out);
 const cc = cam.script.create(CameraControls, { properties:{ moveSpeed:coreDiag*0.08, moveFastSpeed:coreDiag*0.25, moveSlowSpeed:coreDiag*0.02 } });
 function resetView() {
-  // street end, roughly eye level (scene up is -Y when flipped), looking at the middle
-  const eye = new pc.Vec3(core.min.x, P.flip ? core.max.y - (core.max.y-core.min.y)*0.25 : core.min.y + (core.max.y-core.min.y)*0.25, coreC.z);
-  cc.reset(toWorld(coreC), toWorld(eye));
+  // start outside and above the dense area, looking at its centre: works whichever way up the scene is
+  const c = toWorld(coreC), d = coreDiag*P.worldScale;
+  cc.reset(c, new pc.Vec3(c.x, c.y + d*0.35, c.z + d*0.7));
 }
 setTimeout(resetView, 0);
 
@@ -289,14 +293,14 @@ const spec = [
   ['h','Blocky'], ['strength',0,2,0.01], ['cell',0.03,1,0.01,'cell size'], ['density',0,1,0.01,'cells moving'], ['stepRate',1,30,1,'steps / s'], ['slices'],
   ['h','Curl'], ['curlAmt',0,3,0.01,'amount'], ['curlFreq',0.2,6,0.1,'frequency'], ['curlSpeed',0,2,0.01,'speed'],
   ['h','Both'], ['stretch',0,6,0.1,'stretch along motion'],
-  ['h','Scene / VR'], ['flip'], ['worldScale',0.05,5,0.05,'world scale'], ['eyeHeight',0.5,3,0.05,'eye height'], ['vrSpeed',0.2,10,0.1,'VR move speed'], ['dropDist',0.5,20,0.5,'VR drop distance']
+  ['h','Scene / VR'], ['detail',['10%','30%','100%']], ['flip'], ['worldScale',0.05,5,0.05,'world scale'], ['eyeHeight',0.5,3,0.05,'eye height'], ['vrSpeed',0.2,10,0.1,'VR move speed'], ['dropDist',0.5,20,0.5,'VR drop distance']
 ];
 for (const s of spec) {
   if (s[0] === 'h') { ui.insertAdjacentHTML('beforeend', `<h4>${s[1]}</h4>`); continue; }
   const [k, a, b, step, name=k] = s, lab = document.createElement('label');
   if (Array.isArray(a)) {
     lab.innerHTML = `<span>${k}</span><select>${a.map(o=>`<option${o===P[k]?' selected':''}>${o}</option>`).join('')}</select>`;
-    lab.querySelector('select').onchange = e => P[k] = e.target.value;
+    lab.querySelector('select').onchange = e => { P[k] = e.target.value; if (k==='detail') applyDetail(); };
   } else if (typeof P[k] === 'boolean') {
     lab.innerHTML = `<span>${k}</span><input type="checkbox"${P[k]?' checked':''}>`;
     lab.querySelector('input').onchange = e => { P[k] = e.target.checked; if (k==='flip') { applyRoot(); resetView(); } };
