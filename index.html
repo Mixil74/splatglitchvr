@@ -21,13 +21,13 @@ import { CameraControls } from 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.4/s
 
 const QS = new URLSearchParams(location.search);
 const SRC = QS.get('src') || './scene/lod-meta.json';            // bounds
-const SPLAT = QS.get('splat') || './scene10.compressed.ply';   // rendered: 10% by default, ?splat=./scene/lod-meta.json for full
+const SPLAT = QS.get('splat') || './scene30.compressed.ply';   // rendered: 30% decimated; ?splat=./scene/lod-meta.json for full
 const MAXC = 8;
 const P = { // sizes are relative to each cube's half-size, so scene units don't matter
   mode:'random', strength:0.35, cell:0.18, density:0.6, stepRate:10, slices:false,
   curlAmt:0.6, curlFreq:1.5, curlSpeed:0.25, stretch:0, soft:0.15,
   interval:1.6, life:5, maxCubes:6, size:0.12, wire:true,
-  detail:'10%', flip:true, worldScale:1, eyeHeight:1.6, vrSpeed:2, dropDist:4
+  flip:true, worldScale:1, eyeHeight:1.6, vrSpeed:2, dropDist:4
 };
 const status = t => document.getElementById('status').textContent = t;
 
@@ -71,10 +71,7 @@ asset.ready(a => {
 });
 asset.on('error', e => status('load error: ' + e));
 
-const DETAIL = { '10%':'./scene10.compressed.ply', '30%':'./scene30.compressed.ply', '100%':'./scene/lod-meta.json' };
-P.detail = Object.keys(DETAIL).find(k => DETAIL[k] === SPLAT) || P.detail;
 function applyDetail() {}
-function switchDetail() { const q = new URLSearchParams(location.search); q.set('splat', DETAIL[P.detail]); location.search = q.toString(); }
 
 // ---------- camera ----------
 const S2W = () => splat.getWorldTransform();
@@ -86,8 +83,8 @@ function resetView() {
   const v3 = s => s && new pc.Vec3(...s.split(',').map(Number));
   const ext = new pc.Vec3().sub2(core.max, core.min);
   const ax = ext.x >= ext.z ? new pc.Vec3(1,0,0) : new pc.Vec3(0,0,1);
-  const pos = v3(QS.get('pos')) || coreC.clone();
-  const look = v3(QS.get('look')) || pos.clone().add(ax.mulScalar(coreDiag*0.1));
+  const pos = v3(QS.get('pos') || '22.5,-3.7,-2.6');
+  const look = v3(QS.get('look') || '17.6,-3.0,-2.1');
   cc.reset(toWorld(look), toWorld(pos));
 }
 setTimeout(resetView, 0);
@@ -324,14 +321,14 @@ const spec = [
   ['h','Blocky'], ['strength',0,2,0.01], ['cell',0.03,1,0.01,'cell size'], ['density',0,1,0.01,'cells moving'], ['stepRate',1,30,1,'steps / s'], ['slices'],
   ['h','Curl'], ['curlAmt',0,3,0.01,'amount'], ['curlFreq',0.2,6,0.1,'frequency'], ['curlSpeed',0,2,0.01,'speed'],
   ['h','Both'], ['stretch',0,6,0.1,'stretch along motion'],
-  ['h','Scene / VR'], ['detail',['10%','30%','100%']], ['flip'], ['worldScale',0.05,5,0.05,'world scale'], ['eyeHeight',0.5,3,0.05,'eye height'], ['vrSpeed',0.2,10,0.1,'VR move speed'], ['dropDist',0.5,20,0.5,'VR drop distance']
+  ['h','Scene / VR'], ['flip'], ['worldScale',0.05,5,0.05,'world scale'], ['eyeHeight',0.5,3,0.05,'eye height'], ['vrSpeed',0.2,10,0.1,'VR move speed'], ['dropDist',0.5,20,0.5,'VR drop distance']
 ];
 for (const s of spec) {
   if (s[0] === 'h') { ui.insertAdjacentHTML('beforeend', `<h4>${s[1]}</h4>`); continue; }
   const [k, a, b, step, name=k] = s, lab = document.createElement('label');
   if (Array.isArray(a)) {
     lab.innerHTML = `<span>${k}</span><select>${a.map(o=>`<option${o===P[k]?' selected':''}>${o}</option>`).join('')}</select>`;
-    lab.querySelector('select').onchange = e => { P[k] = e.target.value; if (k==='detail') switchDetail(); };
+    lab.querySelector('select').onchange = e => { P[k] = e.target.value; };
   } else if (typeof P[k] === 'boolean') {
     lab.innerHTML = `<span>${k}</span><input type="checkbox"${P[k]?' checked':''}>`;
     lab.querySelector('input').onchange = e => { P[k] = e.target.checked; if (k==='flip') { applyRoot(); resetView(); } };
