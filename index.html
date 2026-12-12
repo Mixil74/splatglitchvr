@@ -9,11 +9,12 @@ canvas{width:100%;height:100%;display:block}
 #ui input[type=range]{width:120px}
 #ui h4{margin:8px 0 2px;color:#7fd;font-weight:normal}
 #vr{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);padding:10px 22px;background:#fff;color:#000;border:0;font:inherit;display:none;cursor:pointer}
+#hud{position:fixed;top:8px;left:8px;display:flex;gap:8px;align-items:flex-start;color:#aaa;white-space:pre}
 #status{position:fixed;left:8px;bottom:8px;color:#888;white-space:pre}
 </style>
 <script type="importmap">{"imports":{"playcanvas":"https://cdn.jsdelivr.net/npm/playcanvas@2.24.4/build/playcanvas.mjs"}}</script>
 </head><body>
-<canvas id="c"></canvas><div id="ui"></div><button id="vr">Enter VR</button><div id="status"></div>
+<canvas id="c"></canvas><div id="hud"><canvas id="gizmo" width="84" height="84"></canvas><div id="coords"></div></div><div id="ui"></div><button id="vr">Enter VR</button><div id="status"></div>
 <script type="module">
 import * as pc from 'playcanvas';
 import { CameraControls } from 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.4/scripts/esm/camera-controls.mjs';
@@ -79,9 +80,13 @@ const W2S = new pc.Mat4();
 const toWorld = (v, out=new pc.Vec3()) => S2W().transformPoint(v, out);
 const cc = cam.script.create(CameraControls, { properties:{ moveSpeed:coreDiag*0.08, moveFastSpeed:coreDiag*0.25, moveSlowSpeed:coreDiag*0.02 } });
 function resetView() {
-  // start outside and above the dense area, looking at its centre: works whichever way up the scene is
-  const c = toWorld(coreC), d = coreDiag*P.worldScale;
-  cc.reset(c, new pc.Vec3(c.x, c.y + d*0.35, c.z + d*0.7));
+  // ?pos=x,y,z&look=x,y,z in scene coords (see top-left HUD); default: middle of the dense area, looking along its longest axis
+  const v3 = s => s && new pc.Vec3(...s.split(',').map(Number));
+  const ext = new pc.Vec3().sub2(core.max, core.min);
+  const ax = ext.x >= ext.z ? new pc.Vec3(1,0,0) : new pc.Vec3(0,0,1);
+  const pos = v3(QS.get('pos')) || coreC.clone();
+  const look = v3(QS.get('look')) || pos.clone().add(ax.mulScalar(coreDiag*0.1));
+  cc.reset(toWorld(look), toWorld(pos));
 }
 setTimeout(resetView, 0);
 
@@ -204,6 +209,7 @@ window.addEventListener('keydown', e => {
   if (e.code === 'Space') addCube(pickPoint());
   if (e.code === 'KeyH') ui.style.display = ui.style.display === 'none' ? '' : 'none';
   if (e.code === 'KeyR') resetView();
+  if (e.code === 'KeyP') { const q = `?pos=${hudPos}&look=${hudLook}`; navigator.clipboard?.writeText(q); status('copied ' + q); }
 });
 
 // ---------- per frame ----------
@@ -240,8 +246,29 @@ app.on('update', dt => {
     mat.update();
   }
   if (app.xr.active) xrUpdate(dt);
+  drawHud();
   status(`${Math.round(1/Math.max(dt,1e-3))} fps · ${(app.stats.frame.gsplats||0).toLocaleString()} splats · ${cubes.length} cubes\nshift+click drop · space spawn · R reset · H panel`);
 });
+
+// ---------- HUD: scene-space axes + camera coords ----------
+const gz = document.getElementById('gizmo').getContext('2d'), coordsEl = document.getElementById('coords');
+let hudPos = '', hudLook = '';
+const camInv = new pc.Mat4(), dv = new pc.Vec3(), f3 = n => n.toFixed(1);
+function drawHud() {
+  const wt = S2W(); camInv.copy(cam.getWorldTransform()).invert();
+  gz.clearRect(0,0,84,84);
+  [['x','#f55',[1,0,0]],['y','#5f5',[0,1,0]],['z','#58f',[0,0,1]]].map(([n,col,a]) => {
+    wt.transformVector(new pc.Vec3(...a), dv).normalize(); camInv.transformVector(dv, dv);
+    return { n, col, x:dv.x, y:dv.y, z:dv.z };
+  }).sort((a,b) => a.z - b.z).forEach(a => {
+    gz.strokeStyle = gz.fillStyle = a.col; gz.lineWidth = 2; gz.beginPath(); gz.moveTo(42,42);
+    gz.lineTo(42 + a.x*30, 42 - a.y*30); gz.stroke(); gz.font = '11px monospace'; gz.fillText(a.n, 42 + a.x*36 - 3, 42 - a.y*36 + 4);
+  });
+  const p = W2S.transformPoint(cam.getPosition(), new pc.Vec3());
+  const l = W2S.transformPoint(cam.forward.clone().mulScalar(5*P.worldScale).add(cam.getPosition()), new pc.Vec3());
+  hudPos = [p.x,p.y,p.z].map(f3).join(','); hudLook = [l.x,l.y,l.z].map(f3).join(',');
+  coordsEl.textContent = `scene coords\npos  ${hudPos}\nlook ${hudLook}\nP = copy as URL`;
+}
 
 // ---------- XR ----------
 const vrBtn = document.getElementById('vr');
