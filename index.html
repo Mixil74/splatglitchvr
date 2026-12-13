@@ -81,12 +81,10 @@ asset.ready(a => {
 });
 asset.on('error', e => status('load error: ' + e));
 
-// on a headset the VR budget applies in the flat page too, so it never loads more than VR would
-const IS_QUEST = /OculusBrowser|Quest/i.test(navigator.userAgent);
 function applyLod() {
   const g = splat.gsplat; if (!g) return;
   g.lodRangeMin = Math.min(P.lodMin, P.lodMax); g.lodRangeMax = Math.max(P.lodMin, P.lodMax); g.lodBaseDistance = P.lodBase; g.lodMultiplier = P.lodMult;
-  app.scene.gsplat.splatBudget = (app.xr.active || IS_QUEST) ? P.xrBudget : P.budget;
+  app.scene.gsplat.splatBudget = P.xrBudget;
 }
 
 // ---------- camera ----------
@@ -364,7 +362,7 @@ const ui = document.getElementById('ui');
 // splat-count panel by default; ?panel=full shows all effect controls
 const splatSpec = [
   ['h','Scene'], ['scene',['temple','palazzo']],
-  ['h','Splats'], ['count'], ['xrBudget',250000,5000000,250000,'VR splat budget'], ['budget',0,5000000,250000,'desktop budget (0=off)'],
+  ['h','Splats'], ['count'], ['xrBudget',250000,5000000,250000,'splat budget'],
   ['h','LOD'], ['lodBase',0.5,30,0.5,'100% radius'], ['lodMult',1.2,8,0.1,'distance multiplier'],
   ['lodMin',0,3,1,'finest level (0=100%)'], ['lodMax',0,3,1,'coarsest level'],
   ['h','VR'], ['xrRes',0.4,1,0.05,'VR resolution']
