@@ -9,7 +9,7 @@ canvas{width:100%;height:100%;display:block}
 #ui input[type=range]{width:120px}
 #ui h4{margin:8px 0 2px;color:#7fd;font-weight:normal}
 #vr{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);padding:10px 22px;background:#fff;color:#000;border:0;font:inherit;display:none;cursor:pointer}
-#hud{position:fixed;top:8px;left:8px;display:flex;gap:8px;align-items:flex-start;color:#aaa;white-space:pre}
+#hud{position:fixed;top:8px;left:8px;background:rgba(0,0,0,.6);padding:6px;display:flex;gap:8px;align-items:flex-start;color:#aaa;white-space:pre}
 #credit{position:fixed;right:8px;bottom:8px;color:#888}#credit a{color:#aaa}
 #status{position:fixed;left:8px;bottom:8px;color:#888;white-space:pre}
 </style>
@@ -24,7 +24,7 @@ const QS = new URLSearchParams(location.search);
 // ?scene=temple (default) | palazzo — each a streamed LOD folder, built with splat-transform
 const SCENES = {
   temple:  { src:'./lod/lod-meta.json', pos:'22.5,-3.7,-2.6', look:'17.6,-3.0,-2.1', credit:'' },
-  palazzo: { src:'./palazzo/lod-meta.json', pos:null, look:null,
+  palazzo: { src:'./palazzo/lod-meta.json', pos:'-2.7,-1.1,-1.2', look:'2.2,-2.3,-1.4',
              credit:'Palazzo Falson Courtyard by <a href="https://superspl.at/scene/84d72944">David Fletcher</a> · <a href="http://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>' },
 };
 const SCENE = SCENES[QS.get('scene')] || SCENES.temple;
