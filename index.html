@@ -10,18 +10,26 @@ canvas{width:100%;height:100%;display:block}
 #ui h4{margin:8px 0 2px;color:#7fd;font-weight:normal}
 #vr{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);padding:10px 22px;background:#fff;color:#000;border:0;font:inherit;display:none;cursor:pointer}
 #hud{position:fixed;top:8px;left:8px;display:flex;gap:8px;align-items:flex-start;color:#aaa;white-space:pre}
+#credit{position:fixed;right:8px;bottom:8px;color:#888}#credit a{color:#aaa}
 #status{position:fixed;left:8px;bottom:8px;color:#888;white-space:pre}
 </style>
 <script type="importmap">{"imports":{"playcanvas":"https://cdn.jsdelivr.net/npm/playcanvas@2.24.4/build/playcanvas.mjs"}}</script>
 </head><body>
-<canvas id="c"></canvas><div id="hud"><canvas id="gizmo" width="84" height="84"></canvas><div id="coords"></div></div><div id="ui"></div><button id="vr">Enter VR</button><div id="status"></div>
+<canvas id="c"></canvas><div id="hud"><canvas id="gizmo" width="84" height="84"></canvas><div id="coords"></div></div><div id="ui"></div><button id="vr">Enter VR</button><div id="status"></div><div id="credit"></div>
 <script type="module">
 import * as pc from 'playcanvas';
 import { CameraControls } from 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.4/scripts/esm/camera-controls.mjs';
 
 const QS = new URLSearchParams(location.search);
-const SRC = QS.get('src') || './lod/lod-meta.json';              // bounds
-const SPLAT = QS.get('splat') || './lod/lod-meta.json';         // streamed LOD: 100% close by, 30% / 10% further away
+// ?scene=temple (default) | palazzo — each a streamed LOD folder, built with splat-transform
+const SCENES = {
+  temple:  { src:'./lod/lod-meta.json', pos:'22.5,-3.7,-2.6', look:'17.6,-3.0,-2.1', credit:'' },
+  palazzo: { src:'./palazzo/lod-meta.json', pos:null, look:null,
+             credit:'Palazzo Falson Courtyard by <a href="https://superspl.at/scene/84d72944">David Fletcher</a> · <a href="http://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>' },
+};
+const SCENE = SCENES[QS.get('scene')] || SCENES.temple;
+const SRC = QS.get('src') || SCENE.src;      // bounds
+const SPLAT = QS.get('splat') || SCENE.src;  // rendered
 const MAXC = 8;
 const P = { // sizes are relative to each cube's half-size, so scene units don't matter
   mode:'random', shift:0.5, snap:0.12, blockSoft:0.02, gaze:true, gazeTime:2, gazeAngle:6, gazeMax:8,
@@ -30,6 +38,7 @@ const P = { // sizes are relative to each cube's half-size, so scene units don't
   interval:0, life:5, maxCubes:6, size:0.12, wire:false,
   flip:true, worldScale:1, eyeHeight:1.6, vrSpeed:2, dropDist:4
 };
+document.getElementById('credit').innerHTML = SCENE.credit;
 const status = t => document.getElementById('status').textContent = t;
 
 // ---------- app ----------
@@ -88,8 +97,8 @@ function resetView() {
   const v3 = s => s && new pc.Vec3(...s.split(',').map(Number));
   const ext = new pc.Vec3().sub2(core.max, core.min);
   const ax = ext.x >= ext.z ? new pc.Vec3(1,0,0) : new pc.Vec3(0,0,1);
-  const pos = v3(QS.get('pos') || '22.5,-3.7,-2.6');
-  const look = v3(QS.get('look') || '17.6,-3.0,-2.1');
+  const pos = v3(QS.get('pos') || SCENE.pos) || coreC.clone();
+  const look = v3(QS.get('look') || SCENE.look) || pos.clone().add(ax.mulScalar(coreDiag*0.1));
   cc.reset(toWorld(look), toWorld(pos));
 }
 setTimeout(resetView, 0);
