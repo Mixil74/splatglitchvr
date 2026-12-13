@@ -27,13 +27,13 @@ const SCENES = {
   palazzo: { src:'./palazzo/lod-meta.json', pos:'-2.7,-1.1,-1.2', look:'2.2,-2.3,-1.4',
              credit:'Palazzo Falson Courtyard by <a href="https://superspl.at/scene/84d72944">David Fletcher</a> · <a href="http://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>' },
 };
-const SCENE = SCENES[QS.get('scene')] || SCENES.temple;
+const SCENE_KEY = SCENES[QS.get('scene')] ? QS.get('scene') : 'temple', SCENE = SCENES[SCENE_KEY];
 const SRC = QS.get('src') || SCENE.src;      // bounds
 const SPLAT = QS.get('splat') || SCENE.src;  // rendered
 const MAXC = 8;
 const P = { // sizes are relative to each cube's half-size, so scene units don't matter
   mode:'random', shift:0.5, snap:0.12, blockSoft:0.02, gaze:true, gazeTime:2, gazeAngle:6, gazeMax:8,
-  lodBase:6, lodMult:3, budget:0, xrBudget:500000, xrRes:0.8,
+  lodBase:6, lodMult:3, budget:0, xrBudget:+(QS.get('vrb')||500000), scene:SCENE_KEY, xrRes:0.8,
   curlAmt:0.6, curlFreq:1.5, curlSpeed:0.25, stretch:0, soft:0.15,
   interval:0, life:5, maxCubes:6, size:0.12, wire:false,
   flip:true, worldScale:1, eyeHeight:1.6, vrSpeed:2, dropDist:4
@@ -358,7 +358,13 @@ function xrUpdate(dt) {
 
 // ---------- UI ----------
 const ui = document.getElementById('ui');
-const spec = [
+// splat-count panel by default; ?panel=full shows all effect controls
+const splatSpec = [
+  ['h','Scene'], ['scene',['temple','palazzo']],
+  ['h','Splats'], ['xrBudget',250000,5000000,250000,'VR splat budget'], ['budget',0,5000000,250000,'desktop budget (0=off)'],
+  ['lodBase',1,30,0.5,'LOD 100% radius'], ['xrRes',0.4,1,0.05,'VR resolution']
+];
+const spec0 = [
   ['h','Cubes'], ['mode',['random','blocky','curl']], ['interval',0,6,0.1,'spawn every (s, 0=off)'], ['life',1,15,0.5], ['maxCubes',1,MAXC,1], ['size',0.03,0.4,0.01], ['soft',0,1,0.01,'edge softness'], ['wire'],
   ['h','Gaze'], ['gaze'], ['gazeTime',0.5,6,0.1,'look time (s)'], ['gazeAngle',1,20,0.5,'look tolerance (deg)'], ['gazeMax',1,30,0.5,'max distance'],
   ['h','Blocky'], ['shift',0.05,3,0.05,'shift'], ['snap',0.01,1,0.01,'snap time (s)'], ['blockSoft',0,0.5,0.01,'edge softness'],
@@ -366,12 +372,13 @@ const spec = [
   ['h','Both'], ['stretch',0,6,0.1,'stretch along motion'],
   ['h','Scene / VR'], ['lodBase',1,30,0.5,'LOD 100% radius'], ['budget',0,3000000,50000,'splat budget (0=off)'], ['xrBudget',100000,2000000,50000,'VR splat budget'], ['xrRes',0.4,1,0.05,'VR resolution'], ['flip'], ['worldScale',0.05,5,0.05,'world scale'], ['eyeHeight',0.5,3,0.05,'eye height'], ['vrSpeed',0.2,10,0.1,'VR move speed'], ['dropDist',0.5,20,0.5,'VR drop distance']
 ];
+const spec = QS.get('panel') === 'full' ? spec0 : splatSpec;
 for (const s of spec) {
   if (s[0] === 'h') { ui.insertAdjacentHTML('beforeend', `<h4>${s[1]}</h4>`); continue; }
   const [k, a, b, step, name=k] = s, lab = document.createElement('label');
   if (Array.isArray(a)) {
     lab.innerHTML = `<span>${k}</span><select>${a.map(o=>`<option${o===P[k]?' selected':''}>${o}</option>`).join('')}</select>`;
-    lab.querySelector('select').onchange = e => { P[k] = e.target.value; };
+    lab.querySelector('select').onchange = e => { P[k] = e.target.value; if (k==='scene') { const q = new URLSearchParams(); q.set('scene', P.scene); q.set('vrb', P.xrBudget); location.search = q.toString(); } };
   } else if (typeof P[k] === 'boolean') {
     lab.innerHTML = `<span>${k}</span><input type="checkbox"${P[k]?' checked':''}>`;
     lab.querySelector('input').onchange = e => { P[k] = e.target.checked; if (k==='flip') { applyRoot(); resetView(); } };
