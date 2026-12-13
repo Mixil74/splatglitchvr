@@ -10,12 +10,13 @@ canvas{width:100%;height:100%;display:block}
 #ui h4{margin:8px 0 2px;color:#7fd;font-weight:normal}
 #vr{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);padding:10px 22px;background:#fff;color:#000;border:0;font:inherit;display:none;cursor:pointer}
 #hud{position:fixed;top:8px;left:8px;background:rgba(0,0,0,.6);padding:6px;display:flex;gap:8px;align-items:flex-start;color:#aaa;white-space:pre}
+#fovea{position:fixed;inset:0;pointer-events:none;display:none}
 #credit{position:fixed;right:8px;bottom:8px;color:#888}#credit a{color:#aaa}
 #status{position:fixed;left:8px;bottom:8px;color:#888;white-space:pre}
 </style>
 <script type="importmap">{"imports":{"playcanvas":"https://cdn.jsdelivr.net/npm/playcanvas@2.24.4/build/playcanvas.mjs"}}</script>
 </head><body>
-<canvas id="c"></canvas><div id="hud"><canvas id="gizmo" width="84" height="84"></canvas><div id="coords"></div></div><div id="ui"></div><button id="vr">Enter VR</button><div id="status"></div><div id="credit"></div>
+<canvas id="c"></canvas><div id="hud"><canvas id="gizmo" width="84" height="84"></canvas><div id="coords"></div></div><div id="ui"></div><button id="vr">Enter VR</button><div id="status"></div><div id="credit"></div><div id="fovea"></div>
 <script type="module">
 import * as pc from 'playcanvas';
 import { CameraControls } from 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.4/scripts/esm/camera-controls.mjs';
@@ -33,7 +34,7 @@ const SPLAT = QS.get('splat') || SCENE.src;  // rendered
 const MAXC = 8;
 const P = { // sizes are relative to each cube's half-size, so scene units don't matter
   mode:'random', shift:0.5, snap:0.12, blockSoft:0.02, gaze:true, gazeTime:2, gazeAngle:6, gazeMax:8,
-  lodBase:6, lodMult:3, lodMin:0, lodMax:3, budget:0, xrBudget:+(QS.get('vrb')||500000), scene:SCENE_KEY, xrRes:0.8,
+  lodBase:6, lodMult:3, lodMin:0, lodMax:3, budget:0, xrBudget:+(QS.get('vrb')||500000), scene:SCENE_KEY, xrRes:0.8, fov:1, preview:false,
   curlAmt:0.6, curlFreq:1.5, curlSpeed:0.25, stretch:0, soft:0.15,
   interval:0, life:5, maxCubes:6, size:0.12, wire:false,
   flip:true, worldScale:1, eyeHeight:1.6, vrSpeed:2, dropDist:4
@@ -306,6 +307,20 @@ function drawHud() {
   coordsEl.textContent = `scene coords\npos  ${hudPos}\nlook ${hudLook}\nP = copy as URL`;
 }
 
+// ---------- preview of the VR render settings in the browser window ----------
+// resolution: real (canvas drawn at xrRes). foveation: an approximation only - the headset's compositor
+// lowers resolution in the periphery; here a blurred ring shows roughly where and how strongly.
+const fovea = document.getElementById('fovea');
+function applyPreview() {
+  const on = P.preview && !app.xr.active;
+  app.graphicsDevice.maxPixelRatio = on ? window.devicePixelRatio * P.xrRes : window.devicePixelRatio;
+  app.resizeCanvas();
+  fovea.style.display = on && P.fov > 0 ? 'block' : 'none';
+  const inner = Math.round(55 - P.fov*25), blur = (P.fov*3).toFixed(1);
+  fovea.style.backdropFilter = fovea.style.webkitBackdropFilter = `blur(${blur}px)`;
+  fovea.style.maskImage = fovea.style.webkitMaskImage = `radial-gradient(ellipse at center, transparent ${inner}%, black ${inner+20}%)`;
+}
+
 // ---------- XR ----------
 const vrBtn = document.getElementById('vr');
 const updVr = () => vrBtn.style.display = app.xr?.isAvailable(pc.XRTYPE_VR) ? 'block' : 'none';
@@ -313,7 +328,7 @@ app.xr.on('available:' + pc.XRTYPE_VR, updVr); updVr();
 vrBtn.onclick = () => app.xr.active ? app.xr.end()
   : cam.camera.startXr(pc.XRTYPE_VR, pc.XRSPACE_LOCALFLOOR, { framebufferScaleFactor: P.xrRes, callback: err => err && status('XR: ' + err.message) });
 app.xr.on('start', () => {
-  app.xr.fixedFoveation = 1; applyLod();
+  app.xr.fixedFoveation = P.fov; applyLod(); applyPreview();
   const p = cam.getPosition().clone(), f = cam.forward;
   cc.enabled = false;
   rig.setPosition(p.x, p.y - P.eyeHeight, p.z);
@@ -365,7 +380,7 @@ const splatSpec = [
   ['h','Splats'], ['count'], ['xrBudget',250000,5000000,250000,'splat budget'],
   ['h','LOD'], ['lodBase',0.5,30,0.5,'100% radius'], ['lodMult',1.2,8,0.1,'distance multiplier'],
   ['lodMin',0,3,1,'finest level (0=100%)'], ['lodMax',0,3,1,'coarsest level'],
-  ['h','VR'], ['xrRes',0.4,1,0.05,'VR resolution']
+  ['h','VR'], ['xrRes',0.4,1,0.05,'VR resolution'], ['fov',0,1,0.05,'foveation'], ['preview']
 ];
 const spec0 = [
   ['h','Cubes'], ['mode',['random','blocky','curl']], ['interval',0,6,0.1,'spawn every (s, 0=off)'], ['life',1,15,0.5], ['maxCubes',1,MAXC,1], ['size',0.03,0.4,0.01], ['soft',0,1,0.01,'edge softness'], ['wire'],
@@ -385,11 +400,11 @@ for (const s of spec) {
     lab.querySelector('select').onchange = e => { P[k] = e.target.value; if (k==='scene') { const q = new URLSearchParams(); q.set('scene', P.scene); q.set('vrb', P.xrBudget); location.search = q.toString(); } };
   } else if (typeof P[k] === 'boolean') {
     lab.innerHTML = `<span>${k}</span><input type="checkbox"${P[k]?' checked':''}>`;
-    lab.querySelector('input').onchange = e => { P[k] = e.target.checked; if (k==='flip') { applyRoot(); resetView(); } };
+    lab.querySelector('input').onchange = e => { P[k] = e.target.checked; if (k==='preview') applyPreview(); if (k==='flip') { applyRoot(); resetView(); } };
   } else {
     lab.innerHTML = `<span>${name}</span><input type="range" min="${a}" max="${b}" step="${step}" value="${P[k]}"><b>${P[k]}</b>`;
     const inp = lab.querySelector('input'), out = lab.querySelector('b');
-    inp.oninput = () => { P[k] = +inp.value; out.textContent = inp.value; if (k==='worldScale') applyRoot(); if (/^(lod|budget|xrBudget)/.test(k)) applyLod(); };
+    inp.oninput = () => { P[k] = +inp.value; out.textContent = inp.value; if (k==='worldScale') applyRoot(); if (/^(lod|budget|xrBudget)/.test(k)) applyLod(); if (k==='xrRes'||k==='fov') applyPreview(); if (k==='fov' && app.xr.active) app.xr.fixedFoveation = P.fov; };
   }
   ui.appendChild(lab);
 }
